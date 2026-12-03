@@ -1,0 +1,12 @@
+# Lab Assignment 4: Making the Exam Scheduler Observable
+
+## Step 3: Tested Situations Table
+
+| Tested Situation | Status Code | What the Office Should Do Next |
+| :--- | :---: | :--- |
+| Exam scheduled successfully and a free room is assigned | **201** | Confirm the exam schedule and notify the department and students. No further action is needed. |
+| No free room is available for the requested day and time slot | **409** | Choose a different time slot or date and resubmit the exam booking request. |
+| Invalid input data (e.g., end hour before start hour, students outside 1–500, past date, or invalid course/exam ID format) | **422** | Check the validation error details in the response, fix the invalid fields, and resubmit the request. |
+| Room Booking Service returns an error after all retry attempts fail | **502** | Wait briefly and try again. If the error continues, report the `request_id` to IT support to inspect the Room Booking Service. |
+| Room Booking Service cannot be reached (connection refused / service down) | **503** | Verify that the Room Booking Service is running and reachable, then retry once it is back online or contact IT support. |
+| Room Booking Service takes too long to respond (request timeout) | **504** | Wait a moment and retry the request, or trace the `request_id` in the logs to check if it completed; contact IT support if timeouts persist. |
