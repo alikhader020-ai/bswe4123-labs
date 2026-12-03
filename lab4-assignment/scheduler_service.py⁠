@@ -100,13 +100,17 @@ def get_config(x_request_id: Optional[str] = Header(default=None)):
 @app.post("/exams")
 async def schedule_exam(payload: ExamScheduleRequest, x_request_id: Optional[str] = Header(default=None)):
     req_id = x_request_id or f"req-{uuid.uuid4().hex[:12]}"
+    start_time = time.perf_counter()
 
     errors = collect_validation_errors(payload)
     if errors:
-        write_log(req_id, "exam_validation_failed", 422, {"errors": errors})
+        duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        write_log(req_id, "exam_validation_failed", 422, {"errors": errors, "duration_ms": duration_ms})
         return error_response(req_id, 422, "Validation failed", errors)
 
     last_reason = ""
+    failure_type = "502"
+
     async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
         for attempt in range(1, MAX_RETRIES + 1):
             try:
@@ -116,24 +120,50 @@ async def schedule_exam(payload: ExamScheduleRequest, x_request_id: Optional[str
                     headers={"X-Request-ID": req_id},
                 )
                 if resp.status_code in (200, 201):
-                    write_log(req_id, "exam_scheduled", 201, {"attempt": attempt, "booking": resp.json()})
+                    duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                    write_log(
+                        req_id,
+                        "exam_scheduled",
+                        201,
+                        {"attempt": attempt, "duration_ms": duration_ms, "booking": resp.json()},
+                    )
                     return JSONResponse(
                         status_code=201,
                         content={"request_id": req_id, "attempt": attempt, "booking": resp.json()},
                     )
 
+                if resp.status_code == 409:
+                    duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                    write_log(req_id, "no_room_free", 409, {"attempt": attempt, "duration_ms": duration_ms})
+                    return error_response(req_id, 409, "No room is free", ["Room Booking Service reported no available room"])
+
                 last_reason = f"upstream_status_{resp.status_code}"
+                failure_type = "502"
                 write_log(req_id, "retry", None, {"attempt": attempt, "reason": last_reason})
 
             except httpx.TimeoutException:
                 last_reason = "timeout"
+                failure_type = "504"
                 write_log(req_id, "retry", None, {"attempt": attempt, "reason": last_reason})
             except httpx.RequestError as exc:
                 last_reason = f"unreachable:{type(exc).__name__}"
+                failure_type = "503"
                 write_log(req_id, "retry", None, {"attempt": attempt, "reason": last_reason})
 
             if attempt < MAX_RETRIES:
                 time.sleep(0.1 * attempt)
 
-    write_log(req_id, "exam_booking_failed", 502, {"attempts": MAX_RETRIES, "reason": last_reason})
-    return error_response(req_id, 502, "Room booking failed after retries", [last_reason])
+    duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+    final_status = int(failure_type)
+    msg_map = {
+        502: "Room booking failed after retries",
+        503: "Room Booking Service is unreachable",
+        504: "Room Booking Service timed out",
+    }
+    write_log(
+        req_id,
+        "exam_booking_failed",
+        final_status,
+        {"attempts": MAX_RETRIES, "reason": last_reason, "duration_ms": duration_ms},
+    )
+    return error_response(req_id, final_status, msg_map[final_status], [last_reason])
