@@ -182,4 +182,4 @@ def delete_booking(booking_id: str, x_request_id: Optional[str] = Header(default
         return error_response(req_id, 404, "Booking not found", [f"No booking with id {booking_id}"])
     deleted = bookings_db.pop(booking_id)
     write_log(req_id, "booking_deleted", 200, {"booking_id": booking_id})
-    return {"request_id": req_id, "deleted": ": deleted}
+    return {"request_id": req_id, "deleted": deleted}
