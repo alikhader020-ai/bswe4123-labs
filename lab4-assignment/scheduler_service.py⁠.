@@ -1,0 +1,79 @@
+import os
+import re
+from datetime import date
+from typing import List
+import httpx
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+app = FastAPI(title="Exam Scheduler Service")
+
+ROOM_SERVICE_URL = os.getenv("ROOM_SERVICE_URL", "http://127.0.0.1:8001")
+TIMEOUT_SECONDS = float(os.getenv("TIMEOUT_SECONDS", "2.0"))
+MAX_RETRIES = int(os.getenv("MAX_RETRIES", "3"))
+
+COURSE_CODE_PATTERN = re.compile(r"^[A-Z]{2,6}[0-9]{3,4}$")
+EXAM_ID_PATTERN = re.compile(r"^EX-[A-Z0-9-]{3,20}$")
+
+
+class ExamScheduleRequest(BaseModel):
+    exam_id: str
+    course_code: str
+    day: str
+    start_hour: int
+    end_hour: int
+    students: int
+
+
+def collect_validation_errors(data: ExamScheduleRequest) -> List[str]:
+    errors: List[str] = []
+
+    if not COURSE_CODE_PATTERN.match(data.course_code):
+        errors.append("course_code must match pattern ^[A-Z]{2,6}[0-9]{3,4}$")
+
+    if not EXAM_ID_PATTERN.match(data.exam_id):
+        errors.append("exam_id must match pattern ^EX-[A-Z0-9-]{3,20}$")
+
+    if not (0 <= data.start_hour <= 23 and 0 <= data.end_hour <= 23):
+        errors.append("start_hour and end_hour must be between 0 and 23")
+    elif data.end_hour <= data.start_hour:
+        errors.append("end_hour must be after start_hour")
+
+    if not (1 <= data.students <= 500):
+        errors.append("students must be between 1 and 500")
+
+    try:
+        parsed_day = date.fromisoformat(data.day)
+        if parsed_day < date.today():
+            errors.append("day must not be in the past")
+    except ValueError:
+        errors.append("day must be a valid date in YYYY-MM-DD format")
+
+    return errors
+
+
+@app.get("/config")
+def get_config():
+    return {
+        "room_service_url": ROOM_SERVICE_URL,
+        "timeout_seconds": TIMEOUT_SECONDS,
+        "max_retries": MAX_RETRIES,
+    }
+
+
+@app.post("/exams")
+async def schedule_exam(payload: ExamScheduleRequest):
+    errors = collect_validation_errors(payload)
+    if errors:
+        return JSONResponse(
+            status_code=422,
+            content={"error": "Validation failed", "details": errors},
+        )
+
+    async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+        resp = await client.post(
+            f"{ROOM_SERVICE_URL}/bookings",
+            json=payload.model_dump(),
+        )
+        return JSONResponse(status_code=resp.status_code, content=resp.json())
