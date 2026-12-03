@@ -1,5 +1,7 @@
 
 import json
+import os
+import random
 import re
 import uuid
 from datetime import date, datetime
@@ -10,11 +12,14 @@ from pydantic import BaseModel
 
 app = FastAPI(title="Room Booking Service")
 LOG_FILE = "room_booking.log"
+FAILURE_RATE = float(os.getenv("FAILURE_RATE", "0.3"))
 
 COURSE_CODE_PATTERN = re.compile(r"^[A-Z]{2,6}[0-9]{3,4}$")
 EXAM_ID_PATTERN = re.compile(r"^EX-[A-Z0-9-]{3,20}$")
 
-rooms_db: Dict[str, Dict[str, Any]] = {}
+rooms_db: Dict[str, Dict[str, Any]] = {
+    "R101": {"id": "R101", "building": "Main", "capacity": 500, "room_id": "R101"}
+}
 bookings_db: Dict[str, Dict[str, Any]] = {}
 
 
@@ -127,6 +132,14 @@ def create_booking(payload: BookingPayload, x_request_id: Optional[str] = Header
     if errors:
         write_log(req_id, "booking_validation_failed", 422, {"errors": errors})
         return error_response(req_id, 422, "Validation failed", errors)
+
+    if random.random() < FAILURE_RATE:
+        write_log(req_id, "simulated_failure", 500, {"failure_rate": FAILURE_RATE})
+        return error_response(req_id, 500, "Simulated internal error", ["Transient room service failure"])
+
+    if not rooms_db:
+        write_log(req_id, "no_room_available", 409)
+        return error_response(req_id, 409, "No room is free", ["No rooms configured or available"])
 
     booking_id = payload.exam_id or f"BK-{len(bookings_db) + 1}"
     bookings_db[booking_id] = payload.model_dump()
