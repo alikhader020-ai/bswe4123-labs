@@ -1,0 +1,63 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS}
+    ports:
+      - "${RABBITMQ_UI_PORT}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  room_booking:
+    build: .
+    command: ["uvicorn", "room_booking_service:app", "--host", "0.0.0.0", "--port", "8001"]
+    env_file:
+      - .env
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health/ready').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  scheduler:
+    build: .
+    command: ["uvicorn", "scheduler_service:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - .env
+    ports:
+      - "${SCHEDULER_PORT}:8000"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      room_booking:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready').read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  notifier:
+    build: .
+    command: ["python", "notifier_consumer.py"]
+    env_file:
+      - .env
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  timetable:
+    build: .
+    command: ["python", "timetable_consumer.py"]
+    env_file:
+      - .env
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
