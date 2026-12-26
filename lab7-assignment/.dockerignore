@@ -1,0 +1,16 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# تثبيت المكتبات أولاً لإعادة استخدام الطبقة عند تعديل الكود فقط
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# إنشاء مستخدم غير root لتشغيل الحاوية بأمان
+RUN useradd -m -u 10001 appuser
+
+COPY --chown=appuser:appuser . .
+
+USER appuser
+
+CMD ["uvicorn", "scheduler_service:app", "--host", "0.0.0.0", "--port", "8000"]
